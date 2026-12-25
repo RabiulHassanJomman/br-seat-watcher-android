@@ -58,7 +58,7 @@ class AlarmReceiver : BroadcastReceiver() {
         context.container.appScope.launch {
             try {
                 if (context.container.settings.current().watching) {
-                    if (WatchService.running.value) WatchService.kickIfRunning()
+                    if (WatchService.running.value) WatchService.alarmFired()
                     else WatchService.start(context) // an exact alarm allows a background FGS start
                 }
             } finally {

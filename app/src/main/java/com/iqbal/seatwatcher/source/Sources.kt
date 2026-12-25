@@ -28,8 +28,8 @@ class FakeSeatSource : SeatSource {
         val cls = watch.seatClass?.takeIf { it.isNotBlank() } ?: "AC_S"
         return SourceResult.Success(
             listOf(
-                TrainSnapshot(train, listOf(ClassSeats(cls, if (seats) 3 else 0), ClassSeats("F_SEAT", 0))),
-                TrainSnapshot("TURNA (741)", listOf(ClassSeats("S_CHAIR", 0))),
+                TrainSnapshot(train, listOf(ClassSeats(cls, if (seats) 3 else 0, 1133), ClassSeats("F_SEAT", 0, 656)), "1 Jan, 07:00 am", "1 Jan, 11:55 am", "04h 55m"),
+                TrainSnapshot("TURNA (741)", listOf(ClassSeats("S_CHAIR", 0, 495)), "1 Jan, 11:15 pm", "2 Jan, 05:15 am", "06h 00m"),
             )
         )
     }

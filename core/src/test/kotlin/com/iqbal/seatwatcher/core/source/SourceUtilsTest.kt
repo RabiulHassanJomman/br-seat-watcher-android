@@ -29,4 +29,21 @@ class SourceUtilsTest {
         assertEquals(s, SnapshotCodec.decode(SnapshotCodec.encode(s)))
         assertEquals(emptyList<TrainSnapshot>(), SnapshotCodec.decode(null))
     }
+
+    @Test fun snapshotCodecKeepsTimesAndFare() {
+        val s = listOf(
+            TrainSnapshot(
+                "TURNA (742)", listOf(ClassSeats("AC_B", 2, 1945), ClassSeats("S_CHAIR", 0)),
+                "25 Oct, 11:15 pm", "26 Oct, 05:15 am", "06h 00m",
+            ),
+        )
+        assertEquals(s, SnapshotCodec.decode(SnapshotCodec.encode(s)))
+    }
+
+    @Test fun snapshotCodecReadsRowsSavedByVersion1() {
+        assertEquals(
+            listOf(TrainSnapshot("TURNA (741)", listOf(ClassSeats("S_CHAIR", 4)))),
+            SnapshotCodec.decode("T\tTURNA (741)\nC\tS_CHAIR\t4\n"),
+        )
+    }
 }

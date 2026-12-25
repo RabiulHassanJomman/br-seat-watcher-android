@@ -37,7 +37,7 @@ data class SeenCountEntity(
     val count: Int,
 )
 
-enum class CheckStatus { NEVER, OK, LOGIN_REQUIRED, BLOCKED, OFFLINE, PARSE_FAILED }
+enum class CheckStatus { NEVER, OK, LOGIN_REQUIRED, BLOCKED, OFFLINE, PARSE_FAILED, NO_TRAINS }
 
 /** Per-watch engine bookkeeping plus the latest result shown on the home card. */
 @Entity(tableName = "watch_state")

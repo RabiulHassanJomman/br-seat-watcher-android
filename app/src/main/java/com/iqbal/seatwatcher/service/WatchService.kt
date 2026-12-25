@@ -24,13 +24,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 /**
@@ -59,7 +57,7 @@ class WatchService : Service() {
             return START_NOT_STICKY
         }
         if (loopJob?.isActive != true) loopJob = scope.launch { loop() }
-        else kicks.trySend(Unit)
+        else timer.kick()
         return START_STICKY
     }
 
@@ -78,14 +76,22 @@ class WatchService : Service() {
     private suspend fun loop() {
         val c = container
         var backoffSec = 0
+        var failedCycles = 0
+        timer.clear()
         while (scope.isActive) {
             val settings = c.settings.current()
             if (!settings.watching) break
+            if (c.controller.retireExpired(notify = true) > 0 && c.db.watches().enabledCount() == 0) {
+                // Nothing left to watch. Not in this scope: stopping the service cancels it.
+                c.appScope.launch { c.controller.stop() }
+                break
+            }
             val watches = c.db.watches().enabled().take(Settings.MAX_ENABLED_WATCHES).map { it.toModel() }
 
             var login = false
             var blocked: String? = null
             var offline = false
+            var failed = 0
             if (watches.isNotEmpty()) {
                 for ((i, w) in watches.withIndex()) {
                     if (i > 0) delay(Random.nextLong(2_000, 5_001)) // polite jitter between watches
@@ -94,6 +100,7 @@ class WatchService : Service() {
                         SourceResult.LoginRequired -> login = true
                         is SourceResult.Blocked -> blocked = r.reason
                         SourceResult.Offline -> offline = true
+                        is SourceResult.ParseFailed -> failed++
                         else -> Unit
                     }
                     if (login || blocked != null) break // pointless to keep hitting the site this cycle
@@ -106,13 +113,22 @@ class WatchService : Service() {
                 blocked != null -> GlobalState.BLOCKED
                 login -> GlobalState.LOGIN_NEEDED
                 offline -> GlobalState.OFFLINE
+                failed > 0 -> GlobalState.SITE_PROBLEM
                 else -> GlobalState.WATCHING
             }
-            val nextSec = when (state) {
-                GlobalState.BLOCKED, GlobalState.LOGIN_NEEDED, GlobalState.OFFLINE -> {
+            when (state) {
+                GlobalState.SITE_PROBLEM -> failedCycles++
+                GlobalState.WATCHING -> failedCycles = 0
+                else -> Unit
+            }
+            val nextSec = when {
+                // Only slow down for a site problem when every watch failed; otherwise the others still work.
+                state == GlobalState.BLOCKED || state == GlobalState.LOGIN_NEEDED || state == GlobalState.OFFLINE ||
+                    (failed > 0 && failed == watches.size && failedCycles >= FAILED_CYCLES_BEFORE_WARNING) -> {
                     backoffSec = if (backoffSec == 0) (if (state == GlobalState.OFFLINE) 30 else 60)
                     else minOf(backoffSec * 2, MAX_BACKOFF_SEC)
-                    backoffSec
+                    // Backing off never means checking more often than you asked for.
+                    if (state == GlobalState.OFFLINE) backoffSec else maxOf(backoffSec, settings.intervalSec)
                 }
                 else -> {
                     backoffSec = 0
@@ -123,20 +139,25 @@ class WatchService : Service() {
             when (state) {
                 GlobalState.LOGIN_NEEDED -> c.notifier.warning(Warning.LOGIN, "Your e-ticket session expired. Tap to log in again; checks resume after.")
                 GlobalState.BLOCKED -> c.notifier.warning(Warning.BLOCKED, "${blocked}. Checks are paused and retried with backoff. Open the site in the app to continue.")
+                GlobalState.SITE_PROBLEM -> if (failedCycles == FAILED_CYCLES_BEFORE_WARNING) {
+                    val which = if (failed == watches.size) "" else " for $failed of ${watches.size} routes"
+                    c.notifier.warning(Warning.SITE, "The app couldn't read seats$which in the last $failedCycles checks, so it may miss an opening. It keeps trying; check the site yourself meanwhile.")
+                }
                 GlobalState.WATCHING -> {
+                    c.notifier.cancelWarning(Warning.SITE)
                     c.notifier.cancelWarning(Warning.LOGIN)
                     c.notifier.cancelWarning(Warning.BLOCKED)
                 }
                 else -> Unit
             }
 
-            val nextAt = now + nextSec * 1000L
+            val cycleEnd = SystemClock.elapsedRealtime()
+            val nextAt = System.currentTimeMillis() + nextSec * 1000L
             c.status.set(ServiceStatus(state = state, nextCheckAt = nextAt, lastCheckAt = now, message = blocked ?: ""))
             c.notifier.updateOngoing(ongoingText(state, watches.size, now), warning = state == GlobalState.LOGIN_NEEDED || state == GlobalState.BLOCKED)
 
             AlarmScheduler.schedule(this, nextSec * 1000L)
-            val cycleEnd = SystemClock.elapsedRealtime()
-            val kicked = withTimeoutOrNull(nextSec * 1000L) { kicks.receive() } != null
+            val kicked = timer.awaitDue(cycleEnd + nextSec * 1000L)
             if (kicked && c.settings.current().watching) {
                 // Never hit the site more often than every MIN_GAP, even when kicked repeatedly.
                 val since = SystemClock.elapsedRealtime() - cycleEnd
@@ -153,6 +174,7 @@ class WatchService : Service() {
         GlobalState.NO_WATCHES -> "No enabled watches. Add or enable one."
         GlobalState.LOGIN_NEEDED -> "Login needed · tap to log in"
         GlobalState.OFFLINE -> "Offline, retrying"
+        GlobalState.SITE_PROBLEM -> "Can't read seats · retrying · last try ${WatchLabels.clock(now)}"
         GlobalState.BLOCKED -> "Site asked for a check · paused with backoff"
         GlobalState.PAUSED -> "Paused"
     }
@@ -183,11 +205,12 @@ class WatchService : Service() {
         private const val ACTION_START = "start"
         private const val ACTION_STOP = "stop"
         private const val MAX_BACKOFF_SEC = 300
+        private const val FAILED_CYCLES_BEFORE_WARNING = 3
         private const val MIN_GAP_MS = 20_000L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
-        private val kicks = Channel<Unit>(Channel.CONFLATED)
+        private val timer = CheckTimer { SystemClock.elapsedRealtime() }
 
         /** Returns false if Android refused to start the service from the background. */
         fun start(context: Context): Boolean = try {
@@ -202,13 +225,16 @@ class WatchService : Service() {
 
         fun stop(context: Context) {
             if (!_running.value) return
-            kicks.trySend(Unit) // the loop sees watching=false and exits
+            timer.kick() // the loop sees watching=false and exits
             runCatching { context.startService(Intent(context, WatchService::class.java).setAction(ACTION_STOP)) }
         }
 
-        /** Run the next check now (login finished, alarm fired, watch changed). */
+        /** Run the next check now (login finished, watch changed). */
         fun kickIfRunning() {
-            if (_running.value) kicks.trySend(Unit)
+            if (_running.value) timer.kick()
         }
+
+        /** The wake-up alarm fired: check now if the next check is due. */
+        fun alarmFired() = timer.tick()
     }
 }

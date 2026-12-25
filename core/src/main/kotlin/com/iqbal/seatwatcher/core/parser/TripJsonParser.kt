@@ -2,6 +2,7 @@ package com.iqbal.seatwatcher.core.parser
 
 import com.iqbal.seatwatcher.core.model.ClassSeats
 import com.iqbal.seatwatcher.core.model.TrainSnapshot
+import kotlin.math.roundToInt
 
 /**
  * Reads trains from the search API response the e-ticket page itself downloads.
@@ -24,11 +25,43 @@ object TripJsonParser {
                 val st = t as? Map<*, *> ?: return@mapNotNull null
                 val label = (st["type"] as? String)?.trim()?.takeIf { LABEL.matches(it) } ?: return@mapNotNull null
                 val count = seatCount(st["seat_counts"]) ?: return@mapNotNull null
-                ClassSeats(label, count)
+                ClassSeats(label, count, fare(st))
             }
-            if (classes.isNotEmpty() && name !in out) out[name] = TrainSnapshot(name, classes)
+            if (classes.isNotEmpty() && name !in out) {
+                out[name] = TrainSnapshot(
+                    name, classes,
+                    departure = text(m["departure_date_time"]),
+                    arrival = text(m["arrival_date_time"]),
+                    duration = text(m["travel_time"]),
+                )
+            }
         }
         return out.values.toList()
+    }
+
+    /**
+     * True only for a response that really has an empty "trains" list. A response in a shape the app
+     * doesn't know is not "no trains": it must be reported as unreadable.
+     */
+    fun isEmptyTrainList(json: String): Boolean {
+        val root = runCatching { JsonLite.parse(json) }.getOrNull() ?: return false
+        var empty = false
+        walk(root) { m -> if ((m["trains"] as? List<*>)?.isEmpty() == true) empty = true }
+        return empty
+    }
+
+    private fun text(v: Any?): String = (v as? String)?.trim().orEmpty()
+
+    private fun amount(v: Any?): Double? = when (v) {
+        is Number -> v.toDouble()
+        is String -> v.trim().toDoubleOrNull()
+        else -> null
+    }
+
+    /** The site sends the fare without VAT and the VAT separately. */
+    private fun fare(st: Map<*, *>): Int? {
+        val base = amount(st["fare"])?.takeIf { it > 0 } ?: return null
+        return (base + (amount(st["vat_amount"]) ?: 0.0)).roundToInt()
     }
 
     private fun seatCount(v: Any?): Int? = when (v) {

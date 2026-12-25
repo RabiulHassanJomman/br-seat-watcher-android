@@ -66,6 +66,7 @@ class WatchChecker(
                     val r = AlertEngine.evaluate(
                         watch, result.snapshot,
                         WatchState(st.searchKey, counts, st.lastNotifiedAt, st.baselineSet), now,
+                        snoozed = now < st.snoozeUntil,
                     )
                     db.state().replaceCounts(
                         watch.id,
@@ -78,10 +79,19 @@ class WatchChecker(
                     )
                     db.state().upsert(next)
                     val d = r.decision
-                    if (d is Decision.Alert && now >= st.snoozeUntil) alert(watch, d.text, now)
+                    if (d is Decision.Alert) alert(watch, d.text, now)
                 } else {
                     db.state().upsert(next)
                 }
+            }
+            is SourceResult.NoTrains -> {
+                settings.setLastRawSample(result.rawSample)
+                db.state().upsert(
+                    st.copy(
+                        lastCheckedAt = now, lastStatus = CheckStatus.NO_TRAINS.name,
+                        lastSnapshot = null, lastSnapshotSearchKey = null,
+                    )
+                )
             }
             is SourceResult.ParseFailed -> {
                 settings.setLastRawSample(result.rawSample)

@@ -7,11 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -28,6 +29,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +37,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iqbal.seatwatcher.core.engine.AlertEngine
+import com.iqbal.seatwatcher.core.model.JourneyDates
 import com.iqbal.seatwatcher.core.source.SiteUrls
 import com.iqbal.seatwatcher.data.CheckStatus
 import com.iqbal.seatwatcher.domain.GlobalState
@@ -149,6 +151,8 @@ private fun StatusCard(
         status.state == GlobalState.LOGIN_NEEDED -> Line("Login needed, tap to log in", colors.warn, onLogin)
         status.state == GlobalState.BLOCKED -> Line("Site asked for a check, open it to continue", colors.warn, onOpenSite)
         status.state == GlobalState.OFFLINE -> Line("Offline, retrying", colors.muted)
+        status.state == GlobalState.SITE_PROBLEM && !status.checking ->
+            Line("Can't read seats right now, retrying. Tap to open the site", colors.warn, onOpenSite)
         status.state == GlobalState.NO_WATCHES -> Line("No enabled watches", colors.muted)
         status.checking -> Line("● Watching: checking now…", colors.good)
         status.nextCheckAt > now -> Line("● Watching: next check in ${(status.nextCheckAt - now + 999) / 1000}s", colors.good)
@@ -227,20 +231,21 @@ private fun WatchCard(
     onEdit: () -> Unit, onDelete: () -> Unit, onOpenSite: () -> Unit,
 ) {
     val w = item.watch
-    val colors = LocalStatusColors.current
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-    ) {
-        Column(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp)) {
+    val daysLeft = JourneyDates.daysUntil(w.dateIso)
+    val expired = w.isExpired()
+    val dim = if (w.enabled && !expired) 1f else 0.6f
+
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 16.dp, end = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).alpha(if (w.enabled) 1f else 0.55f)) {
-                    Text(WatchLabels.route(w), style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f).alpha(dim)) {
+                    Text(WatchLabels.route(w), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(WatchLabels.longDate(w.dateIso), style = MaterialTheme.typography.bodyMedium)
                 }
-                Switch(
+                if (!expired) Switch(
                     checked = w.enabled,
                     onCheckedChange = onToggle,
                     modifier = Modifier.semantics { contentDescription = "Enable watch ${WatchLabels.route(w)}" },
@@ -249,26 +254,27 @@ private fun WatchCard(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More options") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onEdit() })
-                        DropdownMenuItem(text = { Text("Open on site") }, onClick = { menu = false; onOpenSite() })
+                        if (!expired) DropdownMenuItem(text = { Text("Open on site") }, onClick = { menu = false; onOpenSite() })
                         DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; confirmDelete = true })
                     }
                 }
             }
-            Column(Modifier.padding(end = 12.dp).alpha(if (w.enabled) 1f else 0.55f)) {
-                SuggestionChip(onClick = onClick, label = { Text(WatchLabels.filter(w)) })
-                val (text, color) = liveLine(item, colors.good, colors.bad, colors.warn, colors.muted)
-                Text(text, color = color, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                val checked = item.state?.lastCheckedAt ?: 0
-                if (checked > 0) {
+            Column(
+                Modifier.padding(top = 8.dp, end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DaysLeftPill(w.dateIso, daysLeft)
                     Text(
-                        "Checked ${WatchLabels.clock(checked)}",
+                        WatchLabels.filter(w),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val snoozed = item.state?.snoozeUntil ?: 0
-                if (snoozed > System.currentTimeMillis()) {
-                    Text("Snoozed until ${WatchLabels.clock(snoozed)}", style = MaterialTheme.typography.bodySmall, color = colors.warn)
+                if (expired) {
+                    FilledTonalButton(onClick = onEdit) { Text("Pick a new date") }
+                } else {
+                    Column(Modifier.alpha(dim), verticalArrangement = Arrangement.spacedBy(8.dp)) { SeatSummary(item) }
                 }
             }
         }
@@ -285,6 +291,43 @@ private fun WatchCard(
     }
 }
 
+/** Open seats as tiles, grouped by train, or one line saying why there are none. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeatSummary(item: WatchItem) {
+    val colors = LocalStatusColors.current
+    val byTrain = if (item.state?.lastStatus == CheckStatus.OK.name)
+        AlertEngine.available(item.watch, item.snapshot).groupBy { it.train }.entries.toList() else emptyList()
+    if (byTrain.isEmpty()) {
+        val (text, color) = liveLine(item, colors.good, colors.bad, colors.warn, colors.muted)
+        Text(text, color = color, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+    byTrain.take(MAX_TRAINS_ON_CARD).forEach { (train, seats) ->
+        Text(train, style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) { seats.forEach { SeatTile(it.label, it.count) } }
+    }
+    val more = byTrain.size - MAX_TRAINS_ON_CARD
+    if (more > 0) Text("+$more more train${if (more == 1) "" else "s"}, tap to see all", style = MaterialTheme.typography.bodySmall)
+
+    val checked = item.state?.lastCheckedAt ?: 0
+    if (checked > 0) {
+        Text(
+            "Checked ${WatchLabels.clock(checked)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val snoozed = item.state?.snoozeUntil ?: 0
+    if (snoozed > System.currentTimeMillis()) {
+        Text("Snoozed until ${WatchLabels.clock(snoozed)}", style = MaterialTheme.typography.bodySmall, color = colors.warn)
+    }
+}
+
+private const val MAX_TRAINS_ON_CARD = 2
+
 /** "✓ Seats now: SUBORNO (701) AC_S 1 · F_SEAT 14" or "✗ No seats". */
 fun liveLine(item: WatchItem, good: Color, bad: Color, warn: Color, muted: Color): Pair<String, Color> {
     val st = item.state
@@ -293,6 +336,7 @@ fun liveLine(item: WatchItem, good: Color, bad: Color, warn: Color, muted: Color
         CheckStatus.LOGIN_REQUIRED.name -> "Login needed" to warn
         CheckStatus.BLOCKED.name -> "Site asked for a check" to warn
         CheckStatus.OFFLINE.name -> "Offline at last check" to muted
+        CheckStatus.NO_TRAINS.name -> "The site lists no trains for this date" to muted
         CheckStatus.PARSE_FAILED.name -> "Couldn't read the page at last check" to warn
         else -> {
             val seats = AlertEngine.available(item.watch.copy(enabled = true), item.snapshot)

@@ -1,7 +1,5 @@
 package com.iqbal.seatwatcher.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -34,14 +31,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iqbal.seatwatcher.core.model.WatchMode
 import com.iqbal.seatwatcher.core.source.SiteUrls
+import com.iqbal.seatwatcher.data.CheckStatus
 import com.iqbal.seatwatcher.domain.WatchLabels
 import com.iqbal.seatwatcher.ui.theme.LocalStatusColors
 
@@ -53,7 +48,7 @@ fun ResultsScreen(vm: AppViewModel, id: Long, nav: Navigator, snackbar: Snackbar
     val item = watches?.firstOrNull { it.watch.id == id }
     val colors = LocalStatusColors.current
 
-    LaunchedEffect(id) { if (item != null && item.snapshot.isEmpty()) vm.refresh(id) }
+    LaunchedEffect(id) { if (item != null && item.snapshot.isEmpty() && !item.watch.isExpired()) vm.refresh(id) }
 
     Scaffold(
         topBar = {
@@ -75,7 +70,7 @@ fun ResultsScreen(vm: AppViewModel, id: Long, nav: Navigator, snackbar: Snackbar
             )
         },
         floatingActionButton = {
-            if (item != null) {
+            if (item != null && !item.watch.isExpired()) {
                 ExtendedFloatingActionButton(
                     onClick = { nav.push(Screen.Web(SiteUrls.search(item.watch), login = false)) },
                     text = { Text("Open booking") },
@@ -112,6 +107,16 @@ fun ResultsScreen(vm: AppViewModel, id: Long, nav: Navigator, snackbar: Snackbar
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (snapshot.isNotEmpty() && item.state?.lastStatus != CheckStatus.OK.name) Text(
+                            "Seats below are from an earlier check and may have changed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.warn,
+                        )
+                        if (snapshot.any { t -> t.classes.any { it.fare != null } }) Text(
+                            "Fares include VAT, not the site's service charge.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (snapshot.isEmpty()) {
@@ -134,28 +139,24 @@ fun ResultsScreen(vm: AppViewModel, id: Long, nav: Navigator, snackbar: Snackbar
                     ) {
                         Column(Modifier.padding(14.dp)) {
                             Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            val times = WatchLabels.times(t)
+                            if (times.isNotEmpty()) Text(
+                                times,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(top = 8.dp),
                             ) {
                                 t.classes.forEach { c ->
-                                    val match = trainMatches && (wantClass == null || c.label == wantClass)
-                                    val bg = if (c.count > 0) colors.good else colors.muted.copy(alpha = 0.25f)
-                                    val fg = if (c.count > 0) colors.onGood else MaterialTheme.colorScheme.onSurface
-                                    Text(
-                                        "${c.label}  ${c.count}",
-                                        color = fg,
-                                        fontWeight = if (match) FontWeight.Bold else FontWeight.Normal,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .background(bg)
-                                            .then(if (match) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(50)) else Modifier)
-                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                            .semantics {
-                                                contentDescription = "${c.label}: ${c.count} seats" + if (match) ", matches your watch" else ""
-                                            },
+                                    SeatTile(
+                                        c.label, c.count, c.fare,
+                                        // Outline only when the watch is narrower than "anything on this route".
+                                        highlighted = trainMatches && (wantClass == null || c.label == wantClass) &&
+                                            (wantClass != null || w.mode == WatchMode.ONE),
                                     )
                                 }
                             }
