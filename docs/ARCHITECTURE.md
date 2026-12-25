@@ -34,7 +34,8 @@ WatchService loop (every interval, or kicked)
                 Alert -> Notifier.seatAlert (unless snoozed; quiet hours = silent) + alert_log
   global state -> StatusBus + ongoing notification + warnings
   next delay = interval, or backoff (Offline 30 s / Login,Blocked 60 s, doubling, max 300 s)
-  AlarmScheduler.setExactAndAllowWhileIdle(next) ; wait for timeout or kick
+  AlarmScheduler.setExactAndAllowWhileIdle(next) ; CheckTimer waits until due or kicked
+       (the alarm only makes CheckTimer re-read the clock, so it can never add an extra check)
 ```
 
 ## State rules (from the spec, enforced in `AlertEngine` and `WatchController`)
@@ -42,6 +43,9 @@ WatchService loop (every interval, or kicked)
 - `searchKey = from|to|dateIso`. If the key changes, the next check becomes a new baseline.
 - Counts are merged, never replaced. A card that is missing during a slow render keeps its last count, so it cannot trigger a false alert when it comes back.
 - Pressing Start, switching a watch back on, or saving an edit clears that watch's state. Its next check is then a baseline and sends no alert.
+- While a watch is snoozed, newly opened seats are not marked as seen, so they alert after the snooze if still open.
+- A watch whose journey date (Bangladesh time) has passed is switched off by `WatchController.retireExpired`.
+- `NoTrains` (the site returned an empty list) is normal. An answer the app can't read is `ParseFailed` and shows as a site problem.
 - Disabled watches never alert. Each watch's state lives in its own rows, so watches never share state.
 
 ## Why the API, not the rendered page

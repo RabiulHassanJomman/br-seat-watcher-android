@@ -14,7 +14,7 @@ sealed interface Decision {
 
 data class EvalResult(val decision: Decision, val state: WatchState, val available: List<AvailableSeat>)
 
-/** Pure alert logic, ported exactly from userscript v3.0. */
+/** Pure alert logic, ported from userscript v3.0. */
 object AlertEngine {
     fun key(train: String, label: String) = "$train|$label"
 
@@ -29,7 +29,14 @@ object AlertEngine {
             }
     }
 
-    fun evaluate(watch: Watch, snapshot: List<TrainSnapshot>, state: WatchState, nowMs: Long): EvalResult {
+    /**
+     * @param snoozed hold alerts back without losing them: seats that open now are not marked as seen,
+     * so the first check after the snooze alerts if they are still there.
+     */
+    fun evaluate(
+        watch: Watch, snapshot: List<TrainSnapshot>, state: WatchState, nowMs: Long,
+        snoozed: Boolean = false,
+    ): EvalResult {
         val available = available(watch, snapshot)
         if (!watch.enabled) return EvalResult(Decision.NoAlert, state, available)
 
@@ -53,6 +60,14 @@ object AlertEngine {
             val prev = prevCounts[it.key] ?: 0
             prev <= 0 || (watch.alertOnIncrease && it.count > prev)
         }
+        if (snoozed) {
+            for (s in fresh) {
+                val prev = prevCounts[s.key]
+                if (prev == null) newCounts.remove(s.key) else newCounts[s.key] = prev
+            }
+            return EvalResult(Decision.NoAlert, saved.copy(counts = newCounts), available)
+        }
+
         val repeatMs = (watch.repeatMinutes * 60_000).toLong()
         val repeatDue = watch.repeatMinutes > 0 && available.isNotEmpty() &&
             nowMs - saved.lastNotifiedAt >= repeatMs

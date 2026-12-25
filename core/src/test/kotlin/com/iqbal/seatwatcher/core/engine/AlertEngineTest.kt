@@ -26,8 +26,8 @@ class AlertEngineTest {
     /** Runs a sequence of checks, returning the decisions; state threads through. */
     private class Runner(val w: Watch) {
         var state = WatchState.EMPTY
-        fun check(s: List<TrainSnapshot>, now: Long, watch: Watch = w): Decision {
-            val r = AlertEngine.evaluate(watch, s, state, now)
+        fun check(s: List<TrainSnapshot>, now: Long, watch: Watch = w, snoozed: Boolean = false): Decision {
+            val r = AlertEngine.evaluate(watch, s, state, now, snoozed)
             state = r.state
             return r.decision
         }
@@ -191,5 +191,52 @@ class AlertEngineTest {
     @Test fun increaseModeBaselineStillSilent() {
         val r = Runner(watch(onIncrease = true))
         assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 7)), 0))
+    }
+
+    @Test fun seatOpeningDuringSnoozeAlertsAfterwards() {
+        val r = Runner(watch())
+        r.check(snap(suborno to listOf("AC_S" to 0)), 0)
+        assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 2)), min, snoozed = true))
+        assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 2)), 2 * min, snoozed = true))
+        assertTrue(r.check(snap(suborno to listOf("AC_S" to 2)), 3 * min).isAlert())
+        assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 2)), 4 * min))
+    }
+
+    @Test fun seatThatClosesAgainDuringSnoozeStaysQuiet() {
+        val r = Runner(watch())
+        r.check(snap(suborno to listOf("AC_S" to 0)), 0)
+        r.check(snap(suborno to listOf("AC_S" to 2)), min, snoozed = true)
+        r.check(snap(suborno to listOf("AC_S" to 0)), 2 * min, snoozed = true)
+        assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 0)), 3 * min))
+    }
+
+    @Test fun seatsYouSnoozedDoNotAlertAgainButNewOnesDo() {
+        val r = Runner(watch())
+        r.check(snap(suborno to listOf("AC_S" to 0, "S_CHAIR" to 0)), 0)
+        assertTrue(r.check(snap(suborno to listOf("AC_S" to 2, "S_CHAIR" to 0)), min).isAlert())
+        r.check(snap(suborno to listOf("AC_S" to 2, "S_CHAIR" to 7)), 2 * min, snoozed = true)
+        val d = r.check(snap(suborno to listOf("AC_S" to 2, "S_CHAIR" to 7)), 12 * min)
+        assertEquals("SUBORNO EXPRESS (701) S_CHAIR: 7", (d as Decision.Alert).text)
+    }
+
+    @Test fun increaseDuringSnoozeAlertsAfterwards() {
+        val r = Runner(watch(onIncrease = true))
+        r.check(snap(suborno to listOf("AC_S" to 3)), 0)
+        r.check(snap(suborno to listOf("AC_S" to 5)), min, snoozed = true)
+        assertTrue(r.check(snap(suborno to listOf("AC_S" to 5)), 2 * min).isAlert())
+    }
+
+    @Test fun firstCheckWhileSnoozedIsStillTheBaseline() {
+        val r = Runner(watch())
+        r.check(snap(suborno to listOf("AC_S" to 2)), 0, snoozed = true)
+        assertEquals(Decision.NoAlert, r.check(snap(suborno to listOf("AC_S" to 2)), min))
+    }
+
+    @Test fun watchExpiresTheDayAfterTheJourney() {
+        val day = java.time.LocalDate.parse("2026-11-04")
+        assertEquals(false, watch().isExpired(day.minusDays(1)))
+        assertEquals(false, watch().isExpired(day))
+        assertEquals(true, watch().isExpired(day.plusDays(1)))
+        assertEquals(false, watch(date = "soon").isExpired(day))
     }
 }

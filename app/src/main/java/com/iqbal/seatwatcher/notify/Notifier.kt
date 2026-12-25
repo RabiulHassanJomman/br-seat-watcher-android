@@ -24,6 +24,8 @@ enum class Warning(val id: Int, val title: String) {
     LOGIN(NotificationIds.LOGIN, "Login needed"),
     BLOCKED(NotificationIds.BLOCKED, "Site is blocking checks"),
     RESUME(NotificationIds.RESUME, "Watching stopped"),
+    SITE(NotificationIds.SITE, "Can't read seats"),
+    EXPIRED(NotificationIds.EXPIRED, "Journey date passed"),
 }
 
 object NotificationIds {
@@ -32,6 +34,8 @@ object NotificationIds {
     const val BLOCKED = 3
     const val RESUME = 4
     const val TEST = 5
+    const val SITE = 6
+    const val EXPIRED = 7
     fun alert(watchId: Long) = 1000 + watchId.toInt()
 }
 
@@ -47,7 +51,7 @@ class Notifier(private val context: Context) {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_WARNINGS, "Warnings", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Login needed, site blocking checks"
+                description = "Login needed, site problems, journey date passed"
             }
         )
         nm.createNotificationChannel(

@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
-enum class GlobalState { PAUSED, WATCHING, LOGIN_NEEDED, OFFLINE, BLOCKED, NO_WATCHES }
+enum class GlobalState { PAUSED, WATCHING, LOGIN_NEEDED, OFFLINE, BLOCKED, SITE_PROBLEM, NO_WATCHES }
 
 data class ServiceStatus(
     val state: GlobalState = GlobalState.PAUSED,

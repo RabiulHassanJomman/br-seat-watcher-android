@@ -26,6 +26,7 @@ class WatchController(
         db.watches().all().forEach { db.state().resetEngine(it.id) }
         settings.setWatching(true)
         notifier.cancelWarning(Warning.RESUME)
+        notifier.cancelWarning(Warning.EXPIRED)
         Watchdog.schedule(context)
         WatchService.start(context)
     }
@@ -39,6 +40,7 @@ class WatchController(
         notifier.cancel(NotificationIds.ONGOING)
         notifier.cancelWarning(Warning.LOGIN)
         notifier.cancelWarning(Warning.BLOCKED)
+        notifier.cancelWarning(Warning.SITE)
         status.set(ServiceStatus(GlobalState.PAUSED))
     }
 
@@ -49,8 +51,24 @@ class WatchController(
         }
     }
 
+    /** Switches off watches whose journey date has passed, freeing their slots. Returns how many. */
+    suspend fun retireExpired(notify: Boolean): Int {
+        val old = db.watches().enabled().map { it.toModel() }.filter { it.isExpired() }
+        if (old.isEmpty()) return 0
+        old.forEach {
+            db.watches().setEnabled(it.id, false)
+            notifier.cancel(NotificationIds.alert(it.id))
+        }
+        if (notify) {
+            val names = old.joinToString("; ") { "${WatchLabels.route(it)}, ${WatchLabels.shortDate(it.dateIso)}" }
+            notifier.warning(Warning.EXPIRED, "$names. No longer checking. Open the app to pick a new date.")
+        }
+        return old.size
+    }
+
     /** Returns false when enabling would exceed the limit of enabled watches. */
     suspend fun setEnabled(id: Long, enabled: Boolean): Boolean {
+        if (enabled) retireExpired(notify = false)
         if (enabled && db.watches().enabledCount() >= Settings.MAX_ENABLED_WATCHES) return false
         if (enabled) db.state().resetEngine(id)
         db.watches().setEnabled(id, enabled)
@@ -61,11 +79,13 @@ class WatchController(
 
     /** Insert or update. A saved watch starts fresh (baseline on its next check). */
     suspend fun save(w: WatchEntity): Long {
+        retireExpired(notify = false)
+        val canEnable = db.watches().get(w.id)?.enabled == true ||
+            db.watches().enabledCount() < Settings.MAX_ENABLED_WATCHES
         val id = if (w.id == 0L) {
-            val canEnable = db.watches().enabledCount() < Settings.MAX_ENABLED_WATCHES
             db.watches().insert(w.copy(enabled = w.enabled && canEnable))
         } else {
-            db.watches().update(w)
+            db.watches().update(w.copy(enabled = w.enabled && canEnable))
             w.id
         }
         db.state().resetEngine(id)

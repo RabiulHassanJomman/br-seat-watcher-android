@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.iqbal.seatwatcher.BuildConfig
 import com.iqbal.seatwatcher.container
+import com.iqbal.seatwatcher.core.model.JourneyDates
 import com.iqbal.seatwatcher.core.model.TrainSnapshot
 import com.iqbal.seatwatcher.core.model.Watch
 import com.iqbal.seatwatcher.core.model.WatchMode
@@ -30,7 +31,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 data class WatchItem(val watch: Watch, val state: WatchStateEntity?) {
     /** Last snapshot, only if it belongs to the watch's current route and date. */
@@ -67,6 +67,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setWatching(on: Boolean) = viewModelScope.launch {
         if (on) {
+            val expired = c.controller.retireExpired(notify = false)
+            if (expired > 0 && c.db.watches().enabledCount() == 0) {
+                say("Your journey date has passed. Pick a new date first"); return@launch
+            }
             if (c.db.watches().enabledCount() == 0) { say("Add or enable a watch first"); return@launch }
             c.controller.start()
         } else c.controller.stop()
@@ -79,10 +83,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(id: Long) = viewModelScope.launch { c.controller.delete(id) }
 
     fun save(entity: WatchEntity, onSaved: () -> Unit) = viewModelScope.launch {
-        val isNew = entity.id == 0L
-        val enabledBefore = c.db.watches().enabledCount()
-        c.controller.save(entity)
-        if (isNew && enabledBefore >= Settings.MAX_ENABLED_WATCHES) say("Saved as disabled: ${Settings.MAX_ENABLED_WATCHES} watches are already enabled")
+        val id = c.controller.save(entity)
+        if (entity.enabled && getWatch(id)?.enabled == false) say("Saved, but switched off: ${Settings.MAX_ENABLED_WATCHES} watches are already on")
+        else if (entity.enabled && !c.settings.current().watching) say("Saved. Turn watching on to start checking")
         onSaved()
     }
 
@@ -95,6 +98,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh(id: Long) = viewModelScope.launch {
         if (id in _refreshing.value) return@launch
         val w = c.db.watches().get(id)?.toModel() ?: return@launch
+        if (w.isExpired()) { say("This journey date has passed. Pick a new date"); return@launch }
         _refreshing.value = _refreshing.value + id
         try {
             val runEngine = c.settings.current().watching && w.enabled
@@ -110,16 +114,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** After "Done" on the login screen: one check to confirm the session works. */
     fun sessionCheck() = viewModelScope.launch {
         say("Checking your session…")
-        val first = c.db.watches().all().firstOrNull()?.toModel()
-        val probe = first ?: Watch(-1, "Dhaka", "Chattogram", LocalDate.now().plusDays(1).toString(), WatchMode.ANY, null, null, 0.0, false)
+        val first = c.db.watches().all().map { it.toModel() }.firstOrNull { !it.isExpired() }
+        val probe = first ?: Watch(-1, "Dhaka", "Chattogram", JourneyDates.today().plusDays(1).toString(), WatchMode.ANY, null, null, 0.0, false)
         val r = c.webSource.fetch(probe)
         say(
             when (r) {
                 is SourceResult.Success -> "Session OK: found ${r.snapshot.size} trains"
+                is SourceResult.NoTrains -> "Session OK, but the site lists no trains for this date yet"
                 else -> describe(r)
             }
         )
-        if (r is SourceResult.Success) {
+        if (r is SourceResult.Success || r is SourceResult.NoTrains) {
             c.notifier.cancelWarning(com.iqbal.seatwatcher.notify.Warning.LOGIN)
             WatchService.kickIfRunning()
         }
@@ -127,13 +132,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun describe(r: SourceResult): String = when (r) {
         is SourceResult.Success -> "Found ${r.snapshot.size} trains"
+        is SourceResult.NoTrains -> "The site lists no trains for this route and date"
         SourceResult.LoginRequired -> "Login needed: log in from the status card"
         is SourceResult.Blocked -> "Site asked for a check: ${r.reason}"
         SourceResult.Offline -> "Offline or the site did not load"
         is SourceResult.ParseFailed ->
             if (r.rawSample.startsWith("SITE_NOT_RESPONDING")) "Site not responding: its train search never finished"
-            else if (r.rawSample.startsWith("NO_TRAINS")) "The site lists no trains for this route and date"
-            else "No trains found on the page (use Settings → Copy debug info)"
+            else "Couldn't read the site's answer (use Settings → Copy debug info)"
     }
 
     fun stopAlarm() = AlarmPlayer.stop()

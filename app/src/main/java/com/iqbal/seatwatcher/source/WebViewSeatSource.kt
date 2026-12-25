@@ -111,7 +111,8 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         200 -> {
             val trains = TripJsonParser.parse(trips.body)
             if (trains.isNotEmpty()) SourceResult.Success(trains)
-            else SourceResult.ParseFailed("$NO_TRAINS\n$lastRawText")
+            else if (TripJsonParser.isEmptyTrainList(trips.body)) SourceResult.NoTrains("$NO_TRAINS\n$lastRawText")
+            else SourceResult.ParseFailed("$UNREADABLE\n$lastRawText")
         }
         401 -> SourceResult.LoginRequired
         403, 429 -> SourceResult.Blocked("The site's search answered HTTP ${trips.status}")
@@ -245,6 +246,7 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
     companion object {
         private const val TAG = "WebViewSeatSource"
         const val NOT_RESPONDING = "SITE_NOT_RESPONDING: the site's search never finished."
+        const val UNREADABLE = "UNREADABLE: the site's answer has a format the app doesn't know."
         const val NO_TRAINS = "NO_TRAINS: the site lists no trains for this route and date."
         private const val WIDTH = 1080
         private const val HEIGHT = 2400

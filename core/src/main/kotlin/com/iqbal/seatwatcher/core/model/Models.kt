@@ -1,8 +1,31 @@
 package com.iqbal.seatwatcher.core.model
 
-data class ClassSeats(val label: String, val count: Int)
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
-data class TrainSnapshot(val name: String, val classes: List<ClassSeats>)
+/** Journey dates are days in Bangladesh, whatever time zone the phone is set to. */
+object JourneyDates {
+    private val ZONE = ZoneId.of("Asia/Dhaka")
+
+    fun today(): LocalDate = LocalDate.now(ZONE)
+
+    /** Days from [today] to the journey date; negative once it has passed, null if unreadable. */
+    fun daysUntil(dateIso: String, today: LocalDate = today()): Int? =
+        runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(dateIso)).toInt() }.getOrNull()
+}
+
+/** [fare] is taka including VAT, without the site's service charge. Null when the site didn't send it. */
+data class ClassSeats(val label: String, val count: Int, val fare: Int? = null)
+
+/** Times are the site's own text, e.g. "25 Oct, 06:15 am" and "05h 05m"; empty when unknown. */
+data class TrainSnapshot(
+    val name: String,
+    val classes: List<ClassSeats>,
+    val departure: String = "",
+    val arrival: String = "",
+    val duration: String = "",
+)
 
 enum class WatchMode { ANY, ONE }
 
@@ -25,6 +48,10 @@ data class Watch(
     val alertOnIncrease: Boolean = false,
 ) {
     val searchKey: String get() = "$from|$to|$dateIso"
+
+    /** The journey day is over, so there is nothing left to watch. An unreadable date never expires. */
+    fun isExpired(today: LocalDate = JourneyDates.today()): Boolean =
+        JourneyDates.daysUntil(dateIso, today)?.let { it < 0 } ?: false
 }
 
 /** Engine state for one watch. Never shared between watches. */

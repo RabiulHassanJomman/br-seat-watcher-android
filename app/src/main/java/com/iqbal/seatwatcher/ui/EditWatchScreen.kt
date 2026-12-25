@@ -1,6 +1,9 @@
 package com.iqbal.seatwatcher.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +28,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.iqbal.seatwatcher.core.model.JourneyDates
 import com.iqbal.seatwatcher.core.model.TrainSnapshot
 import com.iqbal.seatwatcher.core.model.WatchMode
 import com.iqbal.seatwatcher.core.source.SourceResult
@@ -67,23 +72,32 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private val TRAIN_NAME = Regex("""^[A-Z0-9 ,.'&\-]+\(\d{2,5}\)$""")
+
+private val REPEAT_CHOICES = listOf(0.0, 5.0, 15.0, 30.0)
+private const val QUICK_DAYS = 6
+private val CHIP_DATE = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
+
+private fun minutes(m: Double) = if (m == m.toLong().toDouble()) m.toLong().toString() else m.toString()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
+    val today = remember { JourneyDates.today() }
     var existing by remember { mutableStateOf<WatchEntity?>(null) }
     var loaded by remember { mutableStateOf(id == null) }
 
     var from by remember { mutableStateOf("Chattogram") }
     var to by remember { mutableStateOf("Dhaka") }
-    var date by remember { mutableStateOf(LocalDate.now().plusDays(1)) }
+    var date by remember { mutableStateOf(today.plusDays(1)) }
     var mode by remember { mutableStateOf(WatchMode.ANY) }
     var train by remember { mutableStateOf("") }
     var seatClass by remember { mutableStateOf("") }
-    var repeatText by remember { mutableStateOf("0") }
+    var repeat by remember { mutableStateOf(0.0) }
     var alertOnIncrease by remember { mutableStateOf(false) }
 
     var trains by remember { mutableStateOf<List<TrainSnapshot>>(emptyList()) }
@@ -97,19 +111,19 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
             vm.getWatch(id)?.let { e ->
                 existing = e
                 from = e.fromCity; to = e.toCity
-                date = runCatching { LocalDate.parse(e.dateIso) }.getOrDefault(LocalDate.now().plusDays(1))
+                date = runCatching { LocalDate.parse(e.dateIso) }.getOrDefault(today.plusDays(1))
                 mode = runCatching { WatchMode.valueOf(e.mode) }.getOrDefault(WatchMode.ANY)
                 train = e.trainName.orEmpty()
                 seatClass = e.seatClass.orEmpty()
                 alertOnIncrease = e.alertOnIncrease
-                repeatText = e.repeatMinutes.let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
+                repeat = e.repeatMinutes
                 manualTrain = train.isNotBlank()
+                if (date.isBefore(today)) showDate = true // came here to pick a new date
             }
             loaded = true
         }
     }
 
-    val repeat = repeatText.replace(',', '.').toDoubleOrNull()
     val trainNames = trains.map { it.name }
     val classOptions = when {
         trains.isEmpty() -> KNOWN_CLASSES
@@ -125,7 +139,7 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
     val trainError = if (mode == WatchMode.ONE && !TRAIN_NAME.matches(train.trim()))
         "Pick a train, or type it exactly as on the site, e.g. SUBORNO EXPRESS (701)" else null
     val valid = loaded && routeError == null && trainError == null &&
-        !date.isBefore(LocalDate.now()) && repeat != null && repeat >= 0
+        !date.isBefore(today)
 
     Scaffold(
         topBar = {
@@ -147,24 +161,39 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
                     ComboField("From", from, { from = it; trains = emptyList() }, STATION_SUGGESTIONS, editable = true)
                     ComboField("To", to, { to = it; trains = emptyList() }, STATION_SUGGESTIONS, editable = true)
                 }
-                IconButton(
+                FilledTonalIconButton(
                     onClick = { val f = from; from = to; to = f; trains = emptyList() },
-                    modifier = Modifier.semantics { contentDescription = "Swap from and to" },
+                    modifier = Modifier.padding(start = 12.dp).size(48.dp).semantics { contentDescription = "Swap from and to" },
                 ) { Text("⇅", style = MaterialTheme.typography.headlineSmall) }
             }
             routeError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-            OutlinedTextField(
-                value = WatchLabels.longDate(date.toString()),
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Journey date") },
-                trailingIcon = {
-                    IconButton(onClick = { showDate = true }) { Icon(Icons.Default.DateRange, contentDescription = "Pick date") }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (date.isBefore(LocalDate.now())) {
+            Box {
+                OutlinedTextField(
+                    value = WatchLabels.longDate(date.toString()),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Journey date") },
+                    trailingIcon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                // The whole field opens the calendar, not just the icon.
+                Box(Modifier.matchParentSize().clickable(onClickLabel = "Pick date", role = Role.Button) { showDate = true })
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (i in 0..QUICK_DAYS) {
+                    val d = today.plusDays(i.toLong())
+                    FilterChip(
+                        selected = date == d,
+                        onClick = { if (date != d) { date = d; trains = emptyList() } },
+                        label = { Text(if (i <= 1) WatchLabels.daysLeft(d.toString()) else d.format(CHIP_DATE)) },
+                    )
+                }
+            }
+            if (date.isBefore(today)) {
                 Text("This date has passed", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
 
@@ -233,16 +262,20 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
                 editable = false,
             )
 
-            OutlinedTextField(
-                value = repeatText,
-                onValueChange = { repeatText = it },
-                label = { Text("Remind me again every N minutes while seats remain") },
-                supportingText = { Text("0 = alert only when seats first appear") },
-                isError = repeat == null || repeat < 0,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Text("While seats stay open, remind me")
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // A value set in an older version stays selectable.
+                (REPEAT_CHOICES + repeat).distinct().sorted().forEach { m ->
+                    FilterChip(
+                        selected = repeat == m,
+                        onClick = { repeat = m },
+                        label = { Text(if (m == 0.0) "Only once" else "Every ${minutes(m)} min") },
+                    )
+                }
+            }
 
             Row(
                 Modifier
@@ -251,9 +284,9 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Also alert when seats increase")
+                    Text("Also alert when more seats open")
                     Text(
-                        "e.g. 3 → 5 after a cancellation. Off: alert only when seats appear (0 → some).",
+                        "For example 3 → 5 after a cancellation. Off: only when a sold-out class opens.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -270,26 +303,27 @@ fun EditWatchScreen(vm: AppViewModel, id: Long?, onDone: () -> Unit, snackbar: S
                         mode = mode.name,
                         trainName = if (mode == WatchMode.ONE) train.trim() else null,
                         seatClass = seatClass.ifBlank { null },
-                        repeatMinutes = repeat ?: 0.0,
+                        repeatMinutes = repeat,
                         alertOnIncrease = alertOnIncrease,
-                        enabled = existing?.enabled ?: true,
+                        // A watch switched off because its date passed comes back on with the new date.
+                        enabled = existing?.let { it.enabled || it.toModel().isExpired(today) } ?: true,
                         createdAt = existing?.createdAt ?: System.currentTimeMillis(),
                     )
                     vm.save(e, onDone)
                 },
                 enabled = valid,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Save") }
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) { Text(if (id == null) "Save watch" else "Save changes") }
         }
     }
 
     if (showDate) {
-        val todayUtc = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val todayUtc = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val state = rememberDatePickerState(
-            initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedDateMillis = maxOf(date, today).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= todayUtc
-                override fun isSelectableYear(year: Int) = year >= LocalDate.now().year
+                override fun isSelectableYear(year: Int) = year >= today.year
             },
         )
         DatePickerDialog(

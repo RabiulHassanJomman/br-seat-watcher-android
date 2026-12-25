@@ -2,6 +2,7 @@ package com.iqbal.seatwatcher.core.parser
 
 import com.iqbal.seatwatcher.core.model.ClassSeats
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +21,7 @@ class TripJsonParserTest {
     @Test fun parsesTripsAndSumsCounterPlusOnline() {
         val trains = TripJsonParser.parse(sample)
         assertEquals(listOf("SUBORNO EXPRESS (701)", "TURNA (741)"), trains.map { it.name })
-        assertEquals(listOf(ClassSeats("AC_S", 3), ClassSeats("S_CHAIR", 0)), trains[0].classes)
+        assertEquals(listOf(ClassSeats("AC_S", 3, 1150), ClassSeats("S_CHAIR", 0, 405)), trains[0].classes)
         assertEquals(listOf(ClassSeats("F_SEAT", 14)), trains[1].classes)
     }
 
@@ -32,10 +33,33 @@ class TripJsonParserTest {
         assertEquals("PARJOTAK EXPRESS (816)", trains[0].name)
         assertEquals(listOf("AC_S", "SNIGDHA", "S_CHAIR"), trains[0].classes.map { it.label })
         val mahanagar = trains.single { it.name == "MAHANAGAR PROVATI (704)" }
-        assertEquals(ClassSeats("AC_S", 1), mahanagar.classes.single { it.label == "AC_S" })
+        assertEquals(1, mahanagar.classes.single { it.label == "AC_S" }.count)
         val chattala = trains.single { it.name == "CHATTALA EXPRESS (802)" }
         assertEquals(listOf(31, 3, 32), chattala.classes.map { it.count })
-        assertEquals(ClassSeats("SNIGDHA", 61), trains.single { it.name == "TURNA (742)" }.classes.last())
+        assertEquals("SNIGDHA" to 61, trains.single { it.name == "TURNA (742)" }.classes.last().let { it.label to it.count })
+    }
+
+    @Test fun readsTimesAndFareIncludingVat() {
+        val json = javaClass.getResource("/search-trips-v2.json")!!.readText()
+        val t = TripJsonParser.parse(json).first()
+        assertEquals("25 Oct, 06:15 am", t.departure)
+        assertEquals("25 Oct, 11:20 am", t.arrival)
+        assertEquals("05h 05m", t.duration)
+        assertEquals(listOf(1133, 943, 495), t.classes.map { it.fare })
+    }
+
+    @Test fun missingTimesAndFareAreLeftEmpty() {
+        val t = TripJsonParser.parse(sample).last()
+        assertEquals("", t.departure)
+        assertEquals(null, t.classes.single().fare)
+    }
+
+    @Test fun onlyARealEmptyListCountsAsNoTrains() {
+        assertTrue(TripJsonParser.isEmptyTrainList("""{"data":{"trains":[]}}"""))
+        assertFalse(TripJsonParser.isEmptyTrainList(sample))
+        assertFalse(TripJsonParser.isEmptyTrainList("""{"data":{"services":[]}}"""))
+        assertFalse(TripJsonParser.isEmptyTrainList("<html>error</html>"))
+        assertFalse(TripJsonParser.isEmptyTrainList(""))
     }
 
     @Test fun unknownShapeGivesNothing() {

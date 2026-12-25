@@ -1,5 +1,7 @@
 package com.iqbal.seatwatcher.domain
 
+import com.iqbal.seatwatcher.core.model.JourneyDates
+import com.iqbal.seatwatcher.core.model.TrainSnapshot
 import com.iqbal.seatwatcher.core.model.Watch
 import com.iqbal.seatwatcher.core.model.WatchMode
 import java.time.Instant
@@ -18,6 +20,25 @@ object WatchLabels {
 
     fun longDate(iso: String): String = runCatching { LocalDate.parse(iso).format(LONG) }.getOrDefault(iso)
     fun shortDate(iso: String): String = runCatching { LocalDate.parse(iso).format(SHORT) }.getOrDefault(iso)
+
+    /** "Today", "Tomorrow", "In 5 days" or "Date passed". */
+    fun daysLeft(iso: String): String = when (val d = JourneyDates.daysUntil(iso)) {
+        null -> ""
+        0 -> "Today"
+        1 -> "Tomorrow"
+        else -> if (d < 0) "Date passed" else "In $d days"
+    }
+
+    /** "06:15 am → 11:20 am · 05h 05m", with the date added when the train arrives on another day. */
+    fun times(t: TrainSnapshot): String {
+        if (t.departure.isBlank() || t.arrival.isBlank()) return ""
+        fun day(s: String) = s.substringBefore(", ", "")
+        fun time(s: String) = s.substringAfter(", ")
+        val arrival = time(t.arrival) + if (day(t.arrival) != day(t.departure)) " (${day(t.arrival)})" else ""
+        return "${time(t.departure)} → $arrival" + if (t.duration.isNotBlank()) " · ${t.duration}" else ""
+    }
+
+    fun fare(taka: Int): String = "৳" + String.format(Locale.ENGLISH, "%,d", taka)
 
     fun filter(w: Watch): String {
         val train = if (w.mode == WatchMode.ONE && !w.trainName.isNullOrBlank()) w.trainName else "Any train"

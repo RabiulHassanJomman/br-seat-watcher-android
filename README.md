@@ -71,6 +71,8 @@ The setup guide walks you through these steps, and Settings → "Run setup guide
 - Each check loads the results page (`/booking/train/search?...&class=...`) in a hidden WebView that shares your login. The site's own code runs its search; the app only reads the response (`trip_number`, `seat_types[].type`, `seat_counts.online + offline`). It sends no API request of its own and adds no headers. If no response arrives, it falls back to parsing the page text.
 - Between checks the phone may sleep. An exact allow-while-idle alarm wakes it for the next check, and a wake lock is held only during the check itself.
 - If the site shows a captcha or block page, or answers 403/429, the app pauses and backs off exponentially (60 s → 5 min max) and posts a "Site is blocking checks" notification. A login page triggers backoff plus a "Login needed" notification. When offline, it retries with backoff.
+- If the site answers but the app can't read seats, the status turns amber. After 3 failed cycles in a row you get a "Can't read seats" notification, and if every watch is failing, checks slow down.
+- The day after the journey date, a watch switches itself off and tells you. If no watch is left on, watching stops.
 - A WorkManager watchdog runs every 15 min and restarts the service if Android killed it. A boot receiver resumes watching after a reboot.
 
 ## Manual test plan (real phone, debug build)
@@ -83,10 +85,11 @@ The setup guide walks you through these steps, and Settings → "Run setup guide
 6. Leave it running. **No second alert** should come while the seats stay available (repeat = 0).
 7. Switch to **Fake: no seats**, wait one check, then **Fake: seats appear**. That should produce exactly one new alert.
 8. Settings → Alert style → **Loud alarm** → **Send test alert**. The alarm should loop until you tap Open booking, Stop, or swipe the notification away.
-9. Test **Snooze 10 min** from an alert: there should be no alert for that watch for 10 minutes.
+9. Test **Snooze 10 min** from an alert: there should be no alert for that watch for 10 minutes. A class that opens during the snooze is announced on the first check afterwards, if it is still open.
 10. Switch back to **Off (real site)**. Use the in-app **Log in / session** button and log out on the site. Within a few checks you should get a **"Login needed"** notification, not silence.
 11. Reboot with watching on. Within a minute or two of unlocking, the ongoing notification should be back.
-12. Overnight test: leave watching on with the screen off for 30+ minutes, then compare the "Checked hh:mm:ss" times. Gaps should stay around 1 minute.
+12. Overnight test: leave watching on with the screen off for 30+ minutes, then compare the "Checked hh:mm:ss" times. Gaps should stay around 1 minute, never about 20 seconds.
+13. Set a watch for today and leave it on past midnight (or move the phone's date forward a day). You should get a "Journey date passed" notification, and the card should offer **Pick a new date**.
 
 ## Known unknowns
 
