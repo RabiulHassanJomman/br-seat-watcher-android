@@ -78,7 +78,7 @@ The setup guide walks you through these steps, and Settings → "Run setup guide
 ## Manual test plan (real phone, debug build)
 
 1. Install the debug APK and finish setup. Battery must show **Unrestricted**.
-2. Add a watch, e.g. Chattogram → Dhaka for tomorrow. Tap **Load trains** and confirm the real trains appear. Pick a train and a class, then save.
+2. Add a watch, e.g. Chattogram → Dhaka for tomorrow. Tap **Train** and confirm the real trains appear. Pick a train and a class, then save.
 3. Settings → Debug → **Fake: no seats**. Turn the master switch on. The status card should read "Watching: next check in …s", and the ongoing notification "Watching 1 route · last check …".
 4. Wait for one check to finish (this is the baseline; no alert is expected). Lock the phone and leave it for **10 minutes**.
 5. Unlock, switch to **Fake: seats appear**, lock again right away and wait 1–2 minutes. You should get a **"Seat available!"** heads-up notification with sound. Tapping it opens the Booking screen at the results URL.
@@ -96,6 +96,6 @@ The setup guide walks you through these steps, and Settings → "Run setup guide
 These are flagged in code and need confirming on the real site:
 
 - **Login detection.** A check needs login when the search API answers 401 even after the site's page has had a chance to renew its token. Settings → **Copy debug info** shows the API status (never the token).
-- **Station list.** The From/To suggestions are not authoritative. Any text is accepted, and **Load trains** confirms whether the site accepts it.
+- **Station list.** The From/To suggestions are not authoritative. Any text is accepted, and opening the **Train** list shows whether the site accepts it.
 
 See `docs/ARCHITECTURE.md` for the module layout.

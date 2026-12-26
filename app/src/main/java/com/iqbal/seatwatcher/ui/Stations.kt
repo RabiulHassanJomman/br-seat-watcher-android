@@ -2,7 +2,7 @@ package com.iqbal.seatwatcher.ui
 
 /**
  * Suggestions only. The site's full station list is not verified, so any text is allowed;
- * "Load trains" confirms whether the site accepts it. Spelling follows the site's style
+ * the train list on the Add watch screen shows whether the site accepts it. Spelling follows the site's style
  * (e.g. "Chattogram", not "Chittagong").
  */
 val STATION_SUGGESTIONS = listOf(
@@ -15,5 +15,5 @@ val STATION_SUGGESTIONS = listOf(
     "Netrakona", "Mohanganj", "Dhaka Cantonment", "Biman Bandar", "Joydebpur", "Gafargaon",
 )
 
-/** Common class labels as shown on the site, used before "Load trains" has run. */
+/** Common class labels as shown on the site, used until the trains have loaded. */
 val KNOWN_CLASSES = listOf("AC_S", "AC_B", "SNIGDHA", "S_CHAIR", "F_SEAT", "F_BERTH", "F_CHAIR", "AC_CHAIR", "SHOVAN", "SHULOV")

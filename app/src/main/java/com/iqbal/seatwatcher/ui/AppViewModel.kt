@@ -91,7 +91,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun getWatch(id: Long): WatchEntity? = c.db.watches().get(id)
 
-    /** Live search for the Add/Edit screen's "Load trains". Never touches engine state. */
+    /** Live search for the Add/Edit screen's train list. Never touches engine state. */
     suspend fun loadTrains(from: String, to: String, dateIso: String): SourceResult =
         c.source.fetch(Watch(-1, from, to, dateIso, WatchMode.ANY, null, null, 0.0, false))
 
