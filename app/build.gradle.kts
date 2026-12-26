@@ -16,6 +16,9 @@ val signingProps = Properties().apply {
 fun signingValue(key: String, env: String): String? =
     signingProps.getProperty(key) ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
+// -PsideBySide=true builds a debug app that installs next to the normal one, for trying out changes.
+val sideBySide = providers.gradleProperty("sideBySide").orNull == "true"
+
 val releaseStoreFile = signingValue("storeFile", "SIGNING_STORE_FILE")
 
 android {
@@ -28,6 +31,7 @@ android {
         targetSdk = 36
         versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1)
         versionName = "1.1.0"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 
     signingConfigs {
@@ -43,8 +47,9 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            applicationIdSuffix = if (sideBySide) ".ticket" else ".debug"
+            versionNameSuffix = if (sideBySide) "-ticket" else "-debug"
+            if (sideBySide) manifestPlaceholders["appLabel"] = "BR Seat Tickets"
             // Same key for every CI build, so debug updates install over each other.
             if (releaseStoreFile != null) signingConfig = signingConfigs.getByName("release")
         }

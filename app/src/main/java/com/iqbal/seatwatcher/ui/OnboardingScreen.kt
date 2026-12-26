@@ -107,7 +107,7 @@ fun OnboardingScreen(vm: AppViewModel, onLogin: () -> Unit, onFinish: () -> Unit
                         Title("4. Log in to e-ticket")
                         Body("Log in on the Bangladesh Railway site inside the app. The app keeps only the site's session cookies in its private storage. It never stores your password and never books or pays for you.")
                         Button(onClick = onLogin) { Text("Log in") }
-                        Body("You can also do this later from the status card on the home screen.")
+                        Body("You can also do this later from Settings.")
                     }
                 }
             }

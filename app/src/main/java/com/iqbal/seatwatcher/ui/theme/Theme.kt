@@ -1,64 +1,78 @@
 package com.iqbal.seatwatcher.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 
-val Accent = Color(0xFF0F7B3F)
+/** Paper ticket palette: white tickets on pale green. The look is the same in light and dark mode. */
+object TicketColors {
+    val Ground = Color(0xFFBFDCCB)
+    val Paper = Color(0xFFF6FBF7)
+    val Ink = Color(0xFF10301F)
+    val Green = Color(0xFF0B5A3C)
+    val Perforation = Color(0xFF9CC3AD)
+    val Stub = Color(0xFF5F9378)
+    val Stamp = Color(0xFFB3202C)
+    val SoldOut = Color(0xFF4A6656)
+}
 
-/** Semantic colors that stay fixed regardless of dynamic color. */
+/** Fonts that ship with Android, so nothing is downloaded. Missing ones fall back to the default. */
+object TicketFonts {
+    val Condensed = FontFamily(
+        Font(DeviceFontFamilyName("sans-serif-condensed"), weight = FontWeight.Normal),
+        Font(DeviceFontFamilyName("sans-serif-condensed"), weight = FontWeight.Bold),
+    )
+    val Typewriter = FontFamily(Font(DeviceFontFamilyName("serif-monospace")))
+}
+
+/** Semantic colors, readable on both the ground and the ticket paper. */
 @Immutable
-data class StatusColors(
-    val good: Color,
-    val onGood: Color,
-    val goodContainer: Color,
-    val bad: Color,
-    val warn: Color,
-    val warnContainer: Color,
-    val muted: Color,
+data class StatusColors(val good: Color, val bad: Color, val warn: Color, val muted: Color)
+
+private val Status = StatusColors(
+    good = TicketColors.Green, bad = Color(0xFF9E1B26), warn = Color(0xFF8A3B00), muted = Color(0xFF3A5546),
 )
 
-private val LightStatus = StatusColors(
-    good = Color(0xFF0F7B3F), onGood = Color.White, goodContainer = Color(0xFFCDEFD9),
-    bad = Color(0xFFB3261E), warn = Color(0xFFB45309), warnContainer = Color(0xFFFFE7C7), muted = Color(0xFF6B6B6B),
-)
-private val DarkStatus = StatusColors(
-    good = Color(0xFF7FD9A0), onGood = Color(0xFF00391C), goodContainer = Color(0xFF0B4F2A),
-    bad = Color(0xFFF2B8B5), warn = Color(0xFFFFB86B), warnContainer = Color(0xFF5A3200), muted = Color(0xFFA8A8A8),
+val LocalStatusColors = staticCompositionLocalOf { Status }
+
+private val Scheme = lightColorScheme(
+    primary = TicketColors.Green, onPrimary = Color.White,
+    primaryContainer = Color(0xFFA9D3BA), onPrimaryContainer = TicketColors.Ink,
+    secondary = Color(0xFF3A5546), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDCEEE3), onSecondaryContainer = TicketColors.Ink,
+    tertiary = Color(0xFF3B6470), onTertiary = Color.White,
+    background = TicketColors.Ground, onBackground = TicketColors.Ink,
+    surface = TicketColors.Ground, onSurface = TicketColors.Ink,
+    surfaceVariant = Color(0xFFDCEEE3), onSurfaceVariant = Color(0xFF2F4C3C),
+    surfaceTint = TicketColors.Green,
+    surfaceContainerLowest = TicketColors.Paper, surfaceContainerLow = TicketColors.Paper,
+    surfaceContainer = TicketColors.Paper, surfaceContainerHigh = TicketColors.Paper,
+    surfaceContainerHighest = Color(0xFFDCEEE3),
+    outline = Color(0xFF45705A), outlineVariant = TicketColors.Perforation,
+    error = Color(0xFF9E1B26), onError = Color.White,
+    inverseSurface = TicketColors.Ink, inverseOnSurface = TicketColors.Paper, inversePrimary = Color(0xFF8BD6A6),
 )
 
-val LocalStatusColors = staticCompositionLocalOf { LightStatus }
-
-private val LightScheme = lightColorScheme(
-    primary = Accent, onPrimary = Color.White,
-    primaryContainer = Color(0xFFA6F2C1), onPrimaryContainer = Color(0xFF00210E),
-    secondary = Color(0xFF4F6354), tertiary = Color(0xFF3B6470),
-)
-private val DarkScheme = darkColorScheme(
-    primary = Color(0xFF8BD6A6), onPrimary = Color(0xFF00391C),
-    primaryContainer = Color(0xFF00522B), onPrimaryContainer = Color(0xFFA6F2C1),
-    secondary = Color(0xFFB6CCB9), tertiary = Color(0xFFA3CDDA),
-)
+private val Type = Typography().run {
+    copy(
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.Bold),
+        labelLarge = labelLarge.copy(fontWeight = FontWeight.Bold),
+    )
+}
 
 @Composable
 fun SeatWatcherTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> DarkScheme
-        else -> LightScheme
-    }
-    androidx.compose.runtime.CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalStatusColors provides Status) {
+        MaterialTheme(colorScheme = Scheme, typography = Type, content = content)
     }
 }
