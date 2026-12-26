@@ -30,6 +30,8 @@ WatchService loop (every interval, or kicked)
           NetHook (read-only) records that response -> TripJsonParser.parse (online + offline)
           no response in 25 s -> PageParser on the rendered text (userscript method)
           HTTP 401 or login page -> LoginRequired; 403/429 or captcha text -> Blocked
+          browser crashed or silent for 8 s -> restart it and retry once (never while a login/booking page is open:
+          WebViews share one browser process)
        Success: AlertEngine.evaluate with state from Room -> save merged counts
                 Alert -> Notifier.seatAlert (unless snoozed; quiet hours = silent) + alert_log
   global state -> StatusBus + ongoing notification + warnings

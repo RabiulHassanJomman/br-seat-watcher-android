@@ -138,6 +138,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         SourceResult.Offline -> "Offline or the site did not load"
         is SourceResult.ParseFailed ->
             if (r.rawSample.startsWith("SITE_NOT_RESPONDING")) "Site not responding: its train search never finished"
+            else if (r.rawSample.startsWith("BROWSER_STUCK")) "The app's browser got stuck. It has been restarted, so try again"
             else "Couldn't read the site's answer (use Settings → Copy debug info)"
     }
 

@@ -12,6 +12,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.iqbal.seatwatcher.core.model.Watch
 import com.iqbal.seatwatcher.core.parser.PageParser
 import com.iqbal.seatwatcher.core.parser.TripJsonParser
@@ -28,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.time.LocalDateTime
 import kotlin.coroutines.resume
 
 /**
@@ -53,8 +56,8 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         if (!Net.isOnline(app)) return SourceResult.Offline
         withContext(Dispatchers.Main) {
             try {
-                withTimeoutOrNull(TOTAL_TIMEOUT_MS) { check(url) }
-                    ?: SourceResult.ParseFailed("$NOT_RESPONDING\n$lastRawText")
+                // A stuck browser gets one fresh start, so a check isn't lost to it.
+                attempt(url) ?: attempt(url) ?: SourceResult.ParseFailed("$BROWSER_STUCK\n$lastRawText")
             } catch (e: Exception) {
                 Log.w(TAG, "check failed", e)
                 destroyWebView()
@@ -63,13 +66,34 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         }
     }
 
+    /** One try at a check. Null = the hidden browser stopped answering and has been thrown away. */
+    private suspend fun attempt(url: String): SourceResult? {
+        // Never leave an earlier check's details behind to be reported with this one.
+        lastRawText = "At: ${LocalDateTime.now().withNano(0)}\nLoaded: $url\nThe page was not read."
+        val result = try {
+            withTimeoutOrNull(TOTAL_TIMEOUT_MS) { check(url) }
+        } catch (e: BrowserStuckException) {
+            null
+        }
+        if (result == null) {
+            Log.w(TAG, "hidden browser stopped answering; starting a new one")
+            restartBrowser()
+        }
+        return result
+    }
+
     private suspend fun check(url: String): SourceResult {
+        val previous = webView
         val wv = obtainWebView()
+        if (wv === previous) ask(wv, "1") // a frozen browser is found here, before waiting for a page
         val t = LoadTracker()
         load = t
         wv.loadUrl(url)
-        withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { t.finished.await() } ?: return SourceResult.Offline
-        if (t.rendererGone) return SourceResult.ParseFailed("WebView renderer stopped; it will be recreated.")
+        withTimeoutOrNull(PAGE_LOAD_TIMEOUT_MS) { t.finished.await() } ?: run {
+            ask(wv, "1") // slow site, or frozen browser?
+            return SourceResult.Offline
+        }
+        if (t.rendererGone) throw BrowserStuckException()
         if (t.mainFrameError != null) return SourceResult.Offline
 
         val deadline = SystemClock.elapsedRealtime() + SEARCH_TIMEOUT_MS
@@ -125,12 +149,22 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
     private data class Trips(val status: Int, val body: String)
     private data class PageState(val url: String, val text: String, val visiblePassword: Boolean, val trips: Trips?, val hooked: Boolean)
 
+    private class BrowserStuckException : Exception("The hidden browser stopped answering")
+
+    /** Runs a script in the page. A crashed or frozen browser never calls back, so the wait is limited. */
+    private suspend fun ask(wv: WebView, js: String): String {
+        if (wv !== webView) throw BrowserStuckException() // its process died and it was thrown away
+        return withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
+            suspendCancellableCoroutine<String> { cont ->
+                wv.evaluateJavascript(js) { r -> if (cont.isActive) cont.resume(r ?: "null") }
+            }
+        } ?: throw BrowserStuckException()
+    }
+
     private suspend fun state(wv: WebView): PageState {
-        val raw: String? = suspendCancellableCoroutine { cont ->
-            wv.evaluateJavascript(NetHook.STATE_JS) { r -> if (cont.isActive) cont.resume(r) }
-        }
+        val raw = ask(wv, NetHook.STATE_JS)
         return try {
-            val s = JSONTokener(raw ?: "null").nextValue() as? String ?: return PageState("", "", false, null, false)
+            val s = JSONTokener(raw).nextValue() as? String ?: return PageState("", "", false, null, false)
             val o = JSONObject(s)
             val trips = o.optJSONObject("trips")?.let { Trips(it.optInt("s", -1), it.optString("b", "")) }
             PageState(o.optString("u"), o.optString("t"), o.optBoolean("p"), trips, o.optBoolean("hook"))
@@ -152,6 +186,7 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
     }
 
     private fun summary(url: String, p: PageState) = buildString {
+        appendLine("At: ${LocalDateTime.now().withNano(0)}")
         appendLine("Loaded: ${url.substringBefore('?')}?${url.substringAfter('?', "")}")
         appendLine("Now at: ${p.url.substringBefore('?')}")
         appendLine("Hook active: ${p.hooked}; visible password field: ${p.visiblePassword}")
@@ -228,6 +263,25 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         return wv
     }
 
+    /**
+     * Ends the browser's process, since a new WebView could otherwise land in the same frozen one.
+     * The visible login/booking page shares that process, so while it is open only our WebView goes.
+     */
+    private suspend fun restartBrowser() {
+        val wv = webView
+        if (wv != null && visiblePages == 0 && WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE)
+        ) {
+            val gone = CompletableDeferred<Unit>()
+            load = LoadTracker(gone)
+            // onRenderProcessGone then cleans up the WebView.
+            if (WebViewCompat.getWebViewRenderProcess(wv)?.terminate() == true) {
+                withTimeoutOrNull(TERMINATE_TIMEOUT_MS) { gone.await() }
+            }
+        }
+        destroyWebView()
+    }
+
     private fun destroyWebView() {
         webView?.let {
             it.stopLoading()
@@ -237,14 +291,17 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         webView = null
     }
 
-    private class LoadTracker {
-        val finished = CompletableDeferred<Unit>()
+    private class LoadTracker(val finished: CompletableDeferred<Unit> = CompletableDeferred()) {
         var mainFrameError: Int? = null
         var rendererGone = false
     }
 
     companion object {
         private const val TAG = "WebViewSeatSource"
+        /** Login/booking pages open right now. Main thread only. */
+        var visiblePages = 0
+
+        const val BROWSER_STUCK = "BROWSER_STUCK: the app's hidden browser stopped answering, twice."
         const val NOT_RESPONDING = "SITE_NOT_RESPONDING: the site's search never finished."
         const val UNREADABLE = "UNREADABLE: the site's answer has a format the app doesn't know."
         const val NO_TRAINS = "NO_TRAINS: the site lists no trains for this route and date."
@@ -253,6 +310,8 @@ class WebViewSeatSource(private val app: Context) : SeatSource {
         private const val POLL_MS = 500L
         private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
         private const val SEARCH_TIMEOUT_MS = 25_000L
+        private const val ANSWER_TIMEOUT_MS = 8_000L
+        private const val TERMINATE_TIMEOUT_MS = 3_000L
         private const val LOGIN_CONFIRM_MS = 3_000L
         private const val TOTAL_TIMEOUT_MS = 70_000L
         private const val RECREATE_EVERY = 60

@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import com.iqbal.seatwatcher.source.NetHook
+import com.iqbal.seatwatcher.source.WebViewSeatSource
 import org.json.JSONTokener
 
 /**
@@ -56,6 +58,12 @@ fun WebScreen(url: String, loginMode: Boolean, onClose: () -> Unit, onDone: () -
     var canGoBack by remember { mutableStateOf(false) }
     var hookEarly by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
+
+    // The background checker must not restart the shared browser process under an open page.
+    DisposableEffect(Unit) {
+        WebViewSeatSource.visiblePages++
+        onDispose { WebViewSeatSource.visiblePages-- }
+    }
 
     BackHandler {
         val wv = webView

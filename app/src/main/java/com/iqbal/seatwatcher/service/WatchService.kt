@@ -182,7 +182,7 @@ class WatchService : Service() {
     private suspend fun <T> withWakeLock(block: suspend () -> T): T {
         val pm = getSystemService(PowerManager::class.java)
         val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SeatWatcher:check")
-        wl.acquire(60_000L)
+        wl.acquire(150_000L) // two full tries, if the browser has to be restarted
         try {
             return block()
         } finally {
