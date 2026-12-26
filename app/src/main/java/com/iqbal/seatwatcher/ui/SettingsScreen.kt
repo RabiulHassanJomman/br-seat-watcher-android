@@ -59,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iqbal.seatwatcher.BuildConfig
+import com.iqbal.seatwatcher.core.source.SiteUrls
 import com.iqbal.seatwatcher.data.AlertStyle
 import com.iqbal.seatwatcher.data.FakeMode
 import com.iqbal.seatwatcher.data.Settings
@@ -166,6 +167,7 @@ fun SettingsScreen(vm: AppViewModel, nav: Navigator, snackbar: SnackbarHostState
             }
             CheckRow("Background activity (battery unrestricted)", batteryOk, "Fix") { SystemChecks.requestBatteryExemption(ctx) }
             CheckRow("Exact wake-up alarms", exactOk, "Open") { SystemChecks.openAppDetails(ctx) }
+            TextButton(onClick = { nav.push(Screen.Web(SiteUrls.LOGIN, login = true)) }) { Text("Log in to the railway site") }
             TextButton(onClick = { nav.push(Screen.Onboarding) }) { Text("Run setup guide again") }
 
             if (BuildConfig.DEBUG) {
